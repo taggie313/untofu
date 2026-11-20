@@ -327,13 +327,25 @@ What does reach it is:
 intercepts. It is the standard trick for "use the installed copy if the visitor
 happens to have one, otherwise download it", so it is everywhere.
 
-Measured rather than assumed: **Chromium fires the hook for `local()`;
-Safari/WebKit does not.** A plain font stack fires it in neither. So on a
-Chromium browser, every site offering a `local()` fallback asks the system for
-that font by name — and the page renders perfectly well when the answer is no,
-because the `url()` source is sitting right there.
+Measured rather than assumed, when this was first written: **Chromium fired the
+hook for `local()`; Safari/WebKit did not.** A plain font stack fired it in
+neither. So on a Chromium browser, every site offering a `local()` fallback
+asked the system for that font by name — and the page rendered perfectly well
+when the answer was no, because the `url()` source is sitting right there.
 
-Three reasons that matters:
+**Seen on macOS 27.2.1 (2026-11-20): a renderer inside Chrome's sandbox no
+longer gets that far.** Headless Chrome 158, Chrome for Testing 151 and
+chrome-headless-shell 151 each loaded a page with a `local()` source, and the
+agent was never asked for it. Started with `--no-sandbox`, all three asked, from
+the renderer, and were declined. 151 is older than the Chrome 152 the test suite
+was calibrated on, so a newer Chrome is not what changed. That leaves the system
+as the suspect, but by elimination only: nothing was run on an older macOS. Not
+re-measured on 27.2.1: a windowed Chrome, other Chromium browsers, Safari. The
+policy stays as it is, and `scripts/selftest.sh` now has to start Chrome with
+`--no-sandbox` to exercise it at all.
+
+Three reasons a browser's lookup, wherever one does arrive, must not become a
+fetch:
 
 - It is traffic and downloads for pages that never needed them.
 - Unobtainable brand fonts pop a dialog at someone who is only browsing. Google
