@@ -5,9 +5,11 @@
 #   ./scripts/selftest.sh --with-keynote  also runs the full Keynote end-to-end
 #
 # The Keynote test drives Keynote via AppleScript and needs Automation
-# permission. It installs a font, authors a deck against it, uninstalls the font,
-# and checks that untofu puts it back — the only test that exercises the
-# sandboxed-client path that motivates this whole tool.
+# permission. It authors a deck in a font installed nowhere, reopens it in a
+# fresh Keynote, and checks what Keynote actually embedded when it exports —
+# the only test that exercises the sandboxed-client path that motivates this
+# whole tool. It will not run while Keynote is open, uses a state directory of
+# its own, and closes no document it did not create.
 
 set -uo pipefail
 set +m   # no job-control chatter when the test daemon is killed
@@ -1270,74 +1272,265 @@ rm -rf "$CACHE/fonts/".incoming-* 2>/dev/null
 if [ "${1:-}" = "--with-keynote" ]; then
   echo
   echo "== Keynote end-to-end =="
-  SCRATCH=$(mktemp -d)
-  trap 'rm -rf "$SCRATCH"; restore_prefs' EXIT
-  rm -rf "$CACHE"
+  # The acceptance test: a sandboxed application, in a fresh process, rendering
+  # a font that is installed nowhere because the agent handed it over.
+  #
+  # What this replaced asserted on `font of object text`, which is the name
+  # STORED in the deck: with no agent and the font nowhere on the Mac it has
+  # still answered with the original name. It also closed `document 1` without
+  # saving — Keynote reopens decks from earlier sessions, so that was whichever
+  # one came first — and it swapped out the EXIT trap after an `rm -rf` of the
+  # real cache, so the fetched fonts and the staged copies were never put back
+  # and the Homebrew service stayed stopped.
+  #
+  # So, in order:
+  #   * It does not start if Keynote is already open, and never forces a quit.
+  #     Anything Keynote restores by itself is left exactly as found.
+  #   * Its agent uses a state directory of its own, beside the real one. Not
+  #     under a temp directory: a font served from there has been unusable by
+  #     Keynote before, and that costs an evening to rediscover.
+  #   * The font is fetched into that directory first, so authoring the deck
+  #     needs nothing installed in ~/Library/Fonts.
+  #   * The verdict is the font PROGRAM inside the PDF Keynote exports. A subset
+  #     drops the name table but carries the hinting tables whole, so
+  #     prep/fpgm/cvt being byte-identical to the source file says which font it
+  #     is, and no font name is trusted anywhere.
+  #   * The same deck is then reopened with the agent stopped, and must NOT
+  #     embed that font — otherwise everything above measured a font that was
+  #     there all along.
+  KFONT="Lobster-Regular"
+  KSTATE="$HOME/Library/Application Support/untofu-selftest-keynote"
+  KSRC="$KSTATE/fonts/$KFONT.ttf"
+  KWORK=$(mktemp -d)
+  KDECK="untofu-selftest-$$"
+  KAGENT=""
+  KOURS=0                     # 1 once this test has started a Keynote of its own
+  KSTRAYS="$KWORK/strays"; : > "$KSTRAYS"
 
-  curl -sL -o "$SCRATCH/Lora.ttf" \
-    "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/Lora%5Bwght%5D.ttf"
-  cp "$SCRATCH/Lora.ttf" ~/Library/Fonts/
-  sleep 2
+  # Which font program a PDF embeds, judged against the file the agent serves.
+  cat > "$KWORK/embedded.py" <<'PYEOF'
+import re, struct, sys, zlib
+def tables(blob):
+    count = struct.unpack('>H', blob[4:6])[0]
+    found = {}
+    for i in range(count):
+        tag, _, offset, length = struct.unpack('>4sIII', blob[12 + 16*i:28 + 16*i])
+        found[tag] = blob[offset:offset + length]
+    return found
+source = tables(open(sys.argv[2], 'rb').read())
+keys = [k for k in (b'prep', b'fpgm', b'cvt ') if source.get(k)]
+if not keys:
+    print('source font has no hinting tables to compare'); sys.exit()
+pdf = open(sys.argv[1], 'rb').read()
+programs = 0
+for start in re.finditer(rb'stream\r?\n', pdf):
+    raw = pdf[start.end():pdf.find(b'endstream', start.end())]
+    try:
+        body = zlib.decompress(raw)
+    except Exception:
+        try:
+            body = zlib.decompressobj().decompress(raw)
+        except Exception:
+            continue
+    if body[:4] not in (b'\x00\x01\x00\x00', b'true'):
+        continue
+    programs += 1
+    try:
+        embedded = tables(body)
+    except Exception:
+        continue
+    if all(embedded.get(k) == source[k] for k in keys):
+        print('same'); sys.exit()
+print('different' if programs else 'no font embedded')
+PYEOF
 
-  osascript >/dev/null 2>&1 <<APPLESCRIPT
-tell application "Keynote"
-	set d to make new document
-	tell d to tell current slide
-		set t to make new text item with properties {object text:"FONTTEST", position:{80, 200}, width:700}
-		tell object text of t
-			set font to "Lora-Regular"
-			set size to 60
-		end tell
+  keynote_quit() {
+    # A plain quit, and patience. Never `quit saving no`, never a kill: either
+    # can cost someone a deck Keynote had restored for them.
+    osascript -e 'with timeout of 20 seconds' -e 'tell application "Keynote" to quit' \
+              -e 'end timeout' >/dev/null 2>&1
+    local waited=0
+    while pgrep -x Keynote >/dev/null && [ "$waited" -lt 40 ]; do sleep 1; waited=$((waited+1)); done
+    ! pgrep -x Keynote >/dev/null
+  }
+  keynote_close_ours() {
+    # By name AND by the file behind it. A name alone is not ownership.
+    osascript >/dev/null 2>&1 <<APPLESCRIPT
+with timeout of 30 seconds
+	tell application "Keynote"
+		repeat with d in (every document whose name is "$KDECK")
+			set p to ""
+			try
+				set p to POSIX path of (file of d as alias)
+			end try
+			if p contains "/$KDECK.key" then close d saving no
+		end repeat
 	end tell
-	delay 1
-	save d in POSIX file "$SCRATCH/LoraTest.key"
-	delay 1
-	close d saving no
-	quit
-end tell
+end timeout
 APPLESCRIPT
+  }
+  keynote_open_ours() {
+    open -a Keynote "$KWORK/$KDECK.key"
+    local waited=0
+    while [ "$waited" -lt 60 ]; do
+      [ "$(osascript -e 'with timeout of 10 seconds' \
+             -e "tell application \"Keynote\" to return (exists document \"$KDECK\")" \
+             -e 'end timeout' 2>/dev/null)" = "true" ] && break
+      sleep 1; waited=$((waited+1))
+    done
+    [ "$waited" -lt 60 ] || return 1
+    sleep 3                     # let it lay the slide out, which is when it asks
+  }
+  keynote_export() {            # $1 = where to write the PDF
+    osascript >/dev/null 2>&1 <<APPLESCRIPT
+with timeout of 60 seconds
+	tell application "Keynote" to export document "$KDECK" to POSIX file "$1" as PDF
+end timeout
+APPLESCRIPT
+    [ -s "$1" ]
+  }
+  keynote_cleanup() {
+    [ -n "$KAGENT" ] && { kill "$KAGENT" 2>/dev/null; wait "$KAGENT" 2>/dev/null; }
+    if [ "$KOURS" = "1" ] && pgrep -x Keynote >/dev/null; then
+      keynote_close_ours
+      keynote_quit || echo "  note: Keynote did not quit when asked; it has been left running"
+    fi
+    # Making a deck leaves its untitled original wherever Keynote autosaves new
+    # documents — iCloud Drive by default — and Keynote reopens it at the next
+    # launch. To the Trash rather than deleted: it is someone's iCloud Drive.
+    while IFS= read -r stray; do
+      [ -n "$stray" ] && [ -e "$stray" ] || continue
+      mv "$stray" "$HOME/.Trash/untofu-selftest-$$-$(basename "$stray")" 2>/dev/null \
+        || echo "  note: could not remove the test's own untitled deck: $stray"
+    done < "$KSTRAYS"
+    rm -rf "$KSTATE" "$KWORK"
+  }
+  # Added to the suite's restore, not instead of it.
+  trap 'keynote_cleanup; restore_prefs; restore_cache; restore_all' EXIT
 
-  rm -f ~/Library/Fonts/Lora.ttf
-  sleep 3
+  keynote_e2e() {
+    # Asked for by name, so not being able to run is a failure, not a skip.
+    [ -d "/Applications/Keynote.app" ] || { bad "Keynote end-to-end could not run: Keynote is not installed"; return; }
+    if pgrep -x Keynote >/dev/null; then
+      bad "Keynote end-to-end could not run: Keynote is open. Quit it and run this again — the test starts and quits its own, and will not touch one you are using"
+      return
+    fi
+    # No agent of any kind is running at this point in the suite.
+    if [ "$("$SCRATCH_PROBE" "$KFONT" 2>/dev/null | cut -f1)" = "$KFONT" ]; then
+      bad "Keynote end-to-end could not run: $KFONT is already available on this Mac with no agent, so serving it would prove nothing"
+      return
+    fi
+    ok "control: $KFONT is not available on this Mac when no agent is running"
 
-  # --quiet: the success dialog waits for a click, which would sit on screen
-  # fighting the AppleScript driving Keynote.
-  $BIN run --quiet -v > "$SCRATCH/daemon.log" 2>&1 &
-  DAEMON=$!
-  trap 'kill $DAEMON 2>/dev/null; rm -rf "$SCRATCH"; restore_prefs' EXIT
-  sleep 2
+    rm -rf "$KSTATE"; mkdir -p "$KSTATE"
+    UNTOFU_STATE_DIR="$KSTATE" $BIN fetch "$KFONT" >/dev/null 2>&1
+    [ -s "$KSRC" ] || { bad "Keynote end-to-end could not run: could not fetch $KFONT into the test's own cache (network, or the GitHub allowance)"; return; }
 
-  # First open misses by design: the fetch is asynchronous so the callback can
-  # return immediately rather than stalling Keynote's text layout.
-  open -a Keynote "$SCRATCH/LoraTest.key"; sleep 15
-  osascript -e 'tell application "Keynote" to close document 1 saving no' \
-            -e 'tell application "Keynote" to quit' >/dev/null 2>&1
-  sleep 3
+    UNTOFU_STATE_DIR="$KSTATE" $BIN run --quiet -v > "$KWORK/agent.log" 2>&1 &
+    KAGENT=$!
+    local waited=0
+    while [ "$waited" -lt 50 ] && ! grep -q 'untofu running' "$KWORK/agent.log" 2>/dev/null; do
+      sleep 0.2; waited=$((waited+1))
+    done
 
-  # Poll rather than guess: a cold Keynote start after a full quit can take
-  # well over ten seconds, and a fixed sleep makes this test flap.
-  open -a Keynote "$SCRATCH/LoraTest.key"
-  GOT=""
-  for _ in $(seq 1 20); do
-    sleep 2
-    GOT=$(osascript -e 'tell application "Keynote" to get font of object text of text item 4 of current slide of document 1' 2>/dev/null)
-    [ -n "$GOT" ] && break
-  done
-  [ -z "$GOT" ] && GOT="(Keynote never opened the document)"
-  check "$GOT" "Lora-Regular" "Keynote renders a font installed nowhere on the system"
-  if [ "$GOT" != "Lora-Regular" ]; then
-    echo "        --- daemon log ---"
-    sed 's/^/        /' "$SCRATCH/daemon.log"
-  fi
+    # Authored natively, with the agent serving the font. Importing a .pptx is
+    # not the same test: Keynote then resolves the typeface as a family among
+    # the fonts it can enumerate, and draws Helvetica beside a served file.
+    KOURS=1
+    local authored
+    authored=$(osascript 2>&1 <<APPLESCRIPT
+with timeout of 120 seconds
+	tell application "Keynote"
+		launch
+		delay 5
+		set d to make new document
+		set failure to ""
+		try
+			tell d to tell current slide
+				set t to make new text item with properties {object text:"UNTOFU SELFTEST Hamburgefonstiv"}
+				set position of t to {60, 320}
+				set width of t to 900
+				tell object text of t
+					set font to "$KFONT"
+					set size to 64
+				end tell
+			end tell
+			delay 1
+			save d in POSIX file "$KWORK/$KDECK.key"
+			delay 1
+		on error msg
+			set failure to msg
+		end try
+		-- Whatever happened above, the document this made is closed here, and
+		-- the file behind it reported, so a failure cannot leave a deck open.
+		set stray to ""
+		try
+			set stray to POSIX path of (file of d as alias)
+		end try
+		close d saving no
+		if failure is not "" then return "could not author: " & failure & linefeed & stray
+		return stray
+	end tell
+end timeout
+APPLESCRIPT
+)
+    # `d` is the document this test made, whatever Keynote went on calling it;
+    # the file behind it is ours to remove unless it IS the deck we just saved.
+    echo "$authored" | grep '^/' | grep -vF "/$KDECK.key" >> "$KSTRAYS"
+    if [ ! -e "$KWORK/$KDECK.key" ]; then
+      bad "Keynote end-to-end could not run: Keynote would not author the deck ($(echo "$authored" | grep -v '^/' | tail -1))"
+      return
+    fi
+    keynote_quit || { bad "Keynote did not quit after authoring; stopping here rather than forcing it"; return; }
+    # Now, not at exit: left in place, Keynote would reopen it beside ours.
+    while IFS= read -r stray; do
+      [ -n "$stray" ] && [ -e "$stray" ] && mv "$stray" "$HOME/.Trash/untofu-selftest-$$-$(basename "$stray")" 2>/dev/null
+    done < "$KSTRAYS"
 
-  osascript -e 'tell application "Keynote" to close document 1 saving no' \
-            -e 'tell application "Keynote" to quit' >/dev/null 2>&1
-  sleep 2
-  pkill -x Keynote 2>/dev/null   # AppleScript quit can leave it up if a sheet is open
-  kill $DAEMON 2>/dev/null
-  wait $DAEMON 2>/dev/null
+    # --- a fresh Keynote, the agent running ---
+    keynote_open_ours || { bad "Keynote never opened the test deck"; return; }
+    local kpid sandboxed
+    kpid=$(pgrep -x Keynote | head -1)
+    # Checked on the live process: the entitlement says what was asked for, this
+    # says what the kernel is enforcing.
+    sandboxed=$(python3 -c "
+import ctypes, sys
+lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+print(1 if lib.sandbox_check(int(sys.argv[1]), None, 0) else 0)" "$kpid" 2>/dev/null)
+    check "$sandboxed" "1" "the Keynote that reopened the deck is sandboxed"
+    check "$(grep -cE "hit +$KFONT +\(pid $kpid\)" "$KWORK/agent.log" | sed 's/^[1-9][0-9]*$/asked/')" "asked" \
+          "its request for the font reached the agent"
+    check "$(lsof -p "$kpid" 2>/dev/null | grep -cF "$KSRC" | sed 's/^[1-9][0-9]*$/mapped/')" "mapped" \
+          "and it mapped the file the agent handed it"
+    if keynote_export "$KWORK/served.pdf"; then
+      check "$(python3 "$KWORK/embedded.py" "$KWORK/served.pdf" "$KSRC" 2>&1)" "same" \
+            "the PDF it exports embeds that font's own program"
+    else
+      bad "Keynote would not export the deck to PDF, so what it rendered is unknown"
+    fi
+    keynote_close_ours
+    keynote_quit || { bad "Keynote did not quit after the served run; stopping here rather than forcing it"; return; }
+
+    # --- the same deck, a fresh Keynote, no agent ---
+    kill "$KAGENT" 2>/dev/null; wait "$KAGENT" 2>/dev/null; KAGENT=""
+    keynote_open_ours || { bad "Keynote never opened the test deck for the control"; return; }
+    kpid=$(pgrep -x Keynote | head -1)
+    check "$(lsof -p "$kpid" 2>/dev/null | grep -cF "$KSRC")" "0" \
+          "control: with the agent stopped, Keynote maps nothing of the agent's"
+    if keynote_export "$KWORK/control.pdf"; then
+      check "$(python3 "$KWORK/embedded.py" "$KWORK/control.pdf" "$KSRC" 2>&1)" "different" \
+            "control: and the same deck exports with some other font"
+    else
+      bad "Keynote would not export the control deck to PDF"
+    fi
+    keynote_close_ours
+    keynote_quit || bad "Keynote did not quit after the control run; it has been left running"
+  }
+  keynote_e2e
+  keynote_cleanup
+  KOURS=0; KAGENT=""
+  trap 'restore_prefs; restore_cache; restore_all' EXIT
 fi
-
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
