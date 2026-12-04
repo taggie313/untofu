@@ -316,24 +316,31 @@ that font from the machine, and opening the document with untofu running.</p>
 <table>
   <thead><tr><th>Application</th><th>Works</th><th>Notes</th></tr></thead>
   <tbody>
-    <tr><td>Keynote</td><td class="yes">yes</td><td>Rendered a font installed nowhere on the system</td></tr>
-    <tr><td>Preview</td><td class="yes">yes</td><td>PDFs that reference a font without embedding it</td></tr>
-    <tr><td>PowerPoint</td><td class="yes">yes</td><td>Including bare theme-font names with no style</td></tr>
+    <tr><td>Keynote</td><td class="yes">yes</td><td>Rendered a font installed nowhere on the system; checked again on macOS 27.2.1</td></tr>
+    <tr><td>PowerPoint</td><td class="yes">yes</td><td>Including bare theme-font names with no style; still asks on macOS 27.2.1</td></tr>
+    <tr><td>Preview</td><td class="no">not on macOS 27.2.1</td><td>Did on macOS 26, for PDFs that reference a font without embedding it</td></tr>
+    <tr><td>TextEdit</td><td class="no">not on macOS 27.2.1</td><td>Not checked on earlier systems</td></tr>
     <tr><td>Adobe Acrobat</td><td class="no">no</td><td>Resolves fonts internally, never asks the system</td></tr>
   </tbody>
 </table>
 </div>
 
-<p>Acrobat is the one real gap. It has its own font engine and its own
+<p>Acrobat has never worked. It has its own font engine and its own
 substitution, and never consults macOS at all — which is presumably why Adobe
 built font activation into their applications rather than relying on the system.
 Inside Acrobat, use Adobe Fonts.</p>
+
+<p>Preview and TextEdit are a newer gap. On macOS 27.2.1 Apple's built-in apps
+no longer ask the system for a missing font, while Keynote and PowerPoint carry
+on as before. Why is not known yet (measured 20&nbsp;November 2026).</p>
 
 <h3>Browsers are deliberately left alone</h3>
 
 <p>Web pages can reach the same hook, and untofu declines them. A font already in
 the cache is still handed over — that costs nothing — but a browser never
-triggers a download and never raises a dialog.</p>
+triggers a download and never raises a dialog. Apps built on Electron, such as
+Slack, count as browsers: their windows are web pages, and their font requests
+come from the page.</p>
 
 <p>The reason is a CSS rule of the form
 <code>src: local("Product&nbsp;Sans"), url(…)</code>, which sites use to say
@@ -343,9 +350,9 @@ it on, the site is asking your Mac for a font by name — and the page renders
 perfectly without it, because the <code>url()</code> is right there.</p>
 
 <p>How often that still happens is less clear than it was. On macOS 27.2.1,
-headless Chrome 158 and two Chromium 151 builds sent nothing for a page's
-<code>local()</code> font unless Chrome's own sandbox was switched off (measured
-20&nbsp;November 2026; a windowed Chrome was not measured). The rule stays, for
+Chrome 158 — headless and in an ordinary window — and two headless Chromium 151
+builds sent nothing for a page's <code>local()</code> font unless Chrome's own
+sandbox was switched off (measured 20&nbsp;November 2026). The rule stays, for
 any lookup that does arrive.</p>
 
 <div class="panel warn">

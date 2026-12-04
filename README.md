@@ -278,6 +278,22 @@ Measured on macOS 26.0 (Darwin 25.5.0), Apple Swift 6.3.3, 2026-08-14.
 | Sandboxed hardened apps use it | Keynote (`flags=0x12000(library-validation,runtime)` + `com.apple.security.app-sandbox`) requested by PID and rendered the font |
 | Without it, the same document substitutes | Control run with the provider stopped: `Helvetica` |
 
+Measured again on macOS 27.2.1 (26B131), untofu 0.4.11, 2026-11-20. Every font
+named was installed nowhere, and each application was confirmed sandboxed while
+it ran, not just from its entitlements.
+
+| Claim | Evidence |
+| --- | --- |
+| Keynote still uses it | Keynote 14.5 reopened a native deck set in `Lobster-Regular`: `hit Lobster-Regular` logged with Keynote's PID, the cache file mapped into the process, the slide drawn in Lobster |
+| PowerPoint still asks | PowerPoint 16.115 requested `Calibri`, `SegoeUI` and `Pacifico-Regular` by PID, and mapped the Calibri files it was served |
+| Apple's built-in sandboxed apps no longer ask | Preview (a PDF) and TextEdit (an RTF) made no request and drew a substitute, even with the font already cached. `sips` and `textutil`, unsandboxed, did ask for the same two files |
+
+Not shown that day: PowerPoint drawing a font only untofu could supply. It asks
+only for families it knows, and the one tried, Pacifico, it also fetches for
+itself as an Office cloud font. Pages and Numbers were not run. Why Preview and
+TextEdit stopped asking is not established; the sandbox alone is not the reason,
+since Keynote and PowerPoint are sandboxed too.
+
 Code injection into iWork is not a viable alternative: library validation plus
 hardened runtime means no `DYLD_INSERT_LIBRARIES` without disabling SIP and AMFI
 machine-wide. This hook is the sanctioned path.
@@ -285,13 +301,16 @@ machine-wide. This hook is the sanctioned path.
 ### Application compatibility
 
 Each of these was tested by authoring a document against a font, removing that
-font from the system, and opening the document with untofu running.
+font from the system, and opening the document with untofu running. The
+macOS 27.2.1 entries used generated documents naming a font that was never
+installed.
 
 | Application | Consults the hook | Notes |
 | --- | --- | --- |
-| Keynote | yes | Rendered `Lora-Regular` with the font installed nowhere |
-| Preview | yes | Non-embedded `/BaseFont /Karla-Regular` in a PDF |
-| PowerPoint | yes | Asks by PostScript name even when the file says `typeface="Karla"` |
+| Keynote | yes | Rendered `Lora-Regular` with the font installed nowhere; `Lobster-Regular` likewise on macOS 27.2.1 |
+| Preview | yes on macOS 26.0, **no on 27.2.1** | Non-embedded `/BaseFont /Karla-Regular` in a PDF then; the same kind of PDF made no request on 27.2.1 |
+| **TextEdit** | **no on 27.2.1** | An RTF naming `Lobster-Regular` made no request; not tested on earlier systems |
+| PowerPoint | yes | Asks by PostScript name even when the file says `typeface="Karla"`; still asks on macOS 27.2.1 |
 | **Adobe Acrobat** | **no** | Opened the same PDF and made no font request at all |
 
 Acrobat is the interesting failure. It has its own font engine and multiple-master
@@ -313,6 +332,12 @@ Browsers reach this hook too, and fetching for them is wrong. They are declined
 by default: a cache **hit** is still served, because that costs nothing and
 touches no network, but a **miss** never becomes a download and never opens a
 dialog. `--fetch-for-browsers` turns that off.
+
+Apps built on Electron count as browsers here. Claude, Slack and VS Code render
+their windows as web pages in a process called `<App> Helper (Renderer)`, and
+that process asks for whatever a page's CSS names, exactly as Chrome does.
+Before 0.4.12 they were treated as ordinary apps, and they raised 8 of the 13
+"couldn't find" dialogs logged between September and November 2026.
 
 The mechanism is narrower than it first appears, and worth stating precisely
 because the obvious guess is wrong. A plain `font-family` stack does *not* reach
@@ -336,12 +361,15 @@ when the answer was no, because the `url()` source is sitting right there.
 **Seen on macOS 27.2.1 (2026-11-20): a renderer inside Chrome's sandbox no
 longer gets that far.** Headless Chrome 158, Chrome for Testing 151 and
 chrome-headless-shell 151 each loaded a page with a `local()` source, and the
-agent was never asked for it. Started with `--no-sandbox`, all three asked, from
-the renderer, and were declined. 151 is older than the Chrome 152 the test suite
-was calibrated on, so a newer Chrome is not what changed. That leaves the system
-as the suspect, but by elimination only: nothing was run on an older macOS. Not
-re-measured on 27.2.1: a windowed Chrome, other Chromium browsers, Safari. The
-policy stays as it is, and `scripts/selftest.sh` now has to start Chrome with
+agent was never asked for it. Chrome 158 in an ordinary window was the same:
+twenty seconds on screen, nothing from the page, and its text in the fallback
+face even where the font was already in the cache. Started with `--no-sandbox`,
+all of them asked, from the renderer, and were declined; the windowed one was
+also handed the cached font, and drew it. 151 is older than the Chrome 152 the
+test suite was calibrated on, so a newer Chrome is not what changed. That leaves
+the system as the suspect, but by elimination only: nothing was run on an older
+macOS. Not re-measured on 27.2.1: other Chromium browsers, Safari. The policy
+stays as it is, and `scripts/selftest.sh` now has to start Chrome with
 `--no-sandbox` to exercise it at all.
 
 Three reasons a browser's lookup, wherever one does arrive, must not become a
@@ -357,9 +385,11 @@ fetch:
 `untofu policy <pid>` reports how any given process would be treated.
 
 Run the regression suite with `./scripts/selftest.sh`, or
-`./scripts/selftest.sh --with-keynote` to include the full end-to-end (installs a
-font, authors a deck against it, removes the font, and checks untofu puts it
-back).
+`./scripts/selftest.sh --with-keynote` to include the full end-to-end: it
+authors a Keynote deck in a font installed nowhere, reopens it in a fresh
+Keynote, and checks which font program Keynote embeds when it exports to PDF,
+then repeats that with untofu stopped. It will not start while Keynote is open,
+and it closes no document it did not create.
 
 ### When it cannot help
 
