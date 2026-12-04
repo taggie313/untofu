@@ -45,7 +45,53 @@ enum Resolver {
         guard !name.contains(where: { forbidden.contains($0) || $0.isNewline
                                       || $0.unicodeScalars.contains(where: { s in s.value < 0x20 }) })
         else { return nil }
-        return name
+
+        // A PDF's subset tag: six capitals and a plus sign in front of the real
+        // name, "ABCDEF+Lobster-Regular". The font is the part after the plus.
+        if let plus = name.firstIndex(of: "+"), name.distance(from: name.startIndex, to: plus) == 6,
+           name[..<plus].allSatisfy({ $0.isASCII && $0.isUppercase }) {
+            name = String(name[name.index(after: plus)...])
+            guard !name.isEmpty else { return nil }
+        }
+
+        // A name a PDF made up for a font it never named: "font" and sixteen hex
+        // digits, reported from Preview as font00000000305204aa. Nothing anywhere
+        // answers to it, so asking is a dialog and nothing else.
+        if name.count == 20, name.lowercased().hasPrefix("font"),
+           name.dropFirst(4).allSatisfy(\.isHexDigit) {
+            return nil
+        }
+
+        return stripVariationInstance(name)
+    }
+
+    /// Axis tags that turn up in variation-instance names. The registered five,
+    /// plus the ones Google's variable families use.
+    private static let axisTags: Set<String> = [
+        "wght", "wdth", "opsz", "slnt", "ital",
+        "grad", "rond", "fill", "xopq", "yopq", "xtra", "ytuc", "ytlc", "ytas",
+        "ytde", "ytfi", "casl", "crsv", "mono", "soft", "wonk", "elgr", "elsh",
+    ]
+
+    /// The named font behind a variable-font instance name.
+    ///
+    /// Gemini asks for "GoogleSansFlex-Regular_opsz220000_wdth_wght12C0000_GRAD_
+    /// ROND640000_slnt": the PostScript name, then each axis tag and its value
+    /// in hex. No font file answers to that, and Google Sans Flex is in
+    /// google/fonts, so it was reported missing twice. The instance is asked for
+    /// by the axis values CoreText already has; what untofu has to find is the
+    /// font, so the suffix goes. Every segment must be a known axis tag, so
+    /// "Foo_Bold" keeps its name.
+    static func stripVariationInstance(_ name: String) -> String {
+        let parts = name.split(separator: "_", omittingEmptySubsequences: false)
+        guard parts.count > 1, !parts[0].isEmpty else { return name }
+        for segment in parts.dropFirst() {
+            guard segment.count >= 4,
+                  axisTags.contains(segment.prefix(4).lowercased()),
+                  segment.dropFirst(4).allSatisfy(\.isHexDigit)
+            else { return name }
+        }
+        return String(parts[0])
     }
 
     static func familyCandidates(for psName: String) -> [String] {
@@ -150,6 +196,18 @@ enum Resolver {
         "times", "courier", "zapfdingbats", "myriad", "myriadpro", "minion",
         "minionpro", "adobegaramond", "trajan", "trajanpro", "warnock",
         "chaparral", "cronos", "tekton", "birch", "blackoak", "poplar",
+        // Windows system faces, reported or seen asked for by Electron apps
+        // rendering pages written for Windows. "microsoft" is a bare vendor
+        // prefix like "ms": Microsoft JhengHei, Microsoft Himalaya and the rest.
+        "microsoft", "gadugi", "bahnschrift", "javanesetext", "aldhabi",
+        "nirmalaui", "leelawadeeui", "leelawadee", "myanmartext", "ebrima",
+        "mvboli", "mongolianbaiti", "yugothic", "meiryo", "simhei", "dengxian",
+        // Other vendors' private or bundled faces that arrive as requests:
+        // Adobe's ZWAdobeF (a zero-width helper in Acrobat-made content),
+        // Arabic system fonts from KACST, Slack's own rename of Lato, Google's
+        // icon font, and two commercial families seen in the log.
+        "zwadobef", "kacst", "kacstoffice", "slack", "googlesymbols",
+        "supergrotesk", "supergroteskcomp", "circular", "circularstd",
     ]
 
     /// True when the name belongs to a family we know we cannot fetch, so the

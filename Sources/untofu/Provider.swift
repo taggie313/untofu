@@ -102,10 +102,24 @@ final class Provider {
         if psName != rawName {
             Log.info("normalised \(rawName.prefix(60)) -> \(psName)  (pid \(pid))")
         }
+        // A variable-font instance name ("…-Regular_opsz220000_wdth_wght12C0000").
+        // The font is offered, but CoreText matches what comes back against the
+        // name it was asked, and no file carries an instance name: measured, a
+        // plain CoreText client still gets Helvetica. So this is not counted or
+        // logged as a serve. What it does buy is no false "couldn't find" for a
+        // font that exists, and the family cached for when it is asked for by
+        // its real name.
+        let instance = Resolver.stripVariationInstance(
+            rawName.trimmingCharacters(in: .whitespacesAndNewlines)) != rawName
+                .trimmingCharacters(in: .whitespacesAndNewlines)
 
         if let path = cache.path(for: psName) {
-            Log.info("hit  \(psName)  (pid \(pid))")
-            stats?.record(servedCache: 1)
+            if instance {
+                Log.info("offered \(psName) for a variation instance  (pid \(pid)) — may not be used")
+            } else {
+                Log.info("hit  \(psName)  (pid \(pid))")
+                stats?.record(servedCache: 1)
+            }
             return path
         }
 
