@@ -44,6 +44,13 @@ enum RequesterPolicy {
         "firefox", "plugin-container",
         "microsoft edge", "brave browser", "vivaldi", "opera",
         "/arc.app/", "/orion.app/", "/zen.app/", "/zen browser.app/",
+        // Chromium's renderer helper, wherever it is embedded. Electron apps —
+        // Claude, Slack, VS Code — render web pages in "<App> Helper
+        // (Renderer)", which asks for whatever a page's CSS names, exactly as a
+        // browser does. They produced 8 of the 13 "couldn't find" dialogs
+        // logged between September and November, and the burst of lookups
+        // that ran GitHub's allowance out on 7 September.
+        " helper (renderer).app/",
     ]
 
     static func forProcess(_ pid: pid_t) -> RequesterPolicy {
