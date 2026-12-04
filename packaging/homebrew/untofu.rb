@@ -1,8 +1,8 @@
 class Untofu < Formula
   desc "Supplies missing fonts to any macOS app, on demand"
   homepage "https://untofu.elusive.net"
-  url "https://github.com/taggie313/untofu/releases/download/v0.4.11/untofu-0.4.11.tar.gz"
-  sha256 "2b5b224be44bd47f877af784c5506e013179c5e5666acd622b7ff2e588b8fa29"
+  url "https://github.com/taggie313/untofu/releases/download/v0.4.12/untofu-0.4.12.tar.gz"
+  sha256 "f7afe24259995f90689b2fe626650ae2193fce404dc5ab227aa01184e2f2e5b9"
   license "MIT"
   head "https://github.com/taggie313/untofu.git", branch: "main"
 
@@ -25,17 +25,17 @@ class Untofu < Formula
   # that — so availability is checked at build time, not hoped for — and the
   # resulting binary reports `minos 12.0` on both slices.
   bottle do
-    root_url "https://github.com/taggie313/untofu/releases/download/v0.4.11"
-    sha256 cellar: :any_skip_relocation, arm64_monterey: "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, arm64_ventura:  "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, arm64_sonoma:   "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia:  "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe:    "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, monterey:       "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, ventura:        "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, sonoma:         "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, sequoia:        "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
-    sha256 cellar: :any_skip_relocation, tahoe:          "410ce1dc9dffc5e43fb7ef85487f92b57c47810226481c9c3d1c4b938c798877"
+    root_url "https://github.com/taggie313/untofu/releases/download/v0.4.12"
+    sha256 cellar: :any_skip_relocation, arm64_monterey: "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, arm64_ventura:  "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, arm64_sonoma:   "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia:  "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:    "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, monterey:       "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, ventura:        "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, sonoma:         "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, sequoia:        "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
+    sha256 cellar: :any_skip_relocation, tahoe:          "eb13c2ee3c28bac04555d1918b3719e754ffcf9894146c2902398560c323f3ce"
   end
 
   # CoreText's font-request hook is macOS-only, and the C shim links CoreText
